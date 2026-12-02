@@ -344,7 +344,16 @@ def _bind_args_with_spec(
                 install_guard(
                     AttrSource(fn_source, "__defaults__").make_guard(
                         GuardBuilder.SEQUENCE_LENGTH
-                    )
+                    ),
+                    recompile_hint=(
+                        "Dynamo used a positional default while tracing this "
+                        "function call. It guards the number of defaults because "
+                        "that count determines which parameter receives each value; "
+                        "a different count could change how the compiled call assigns "
+                        "arguments. Adding a default for an argument this call already "
+                        "supplies can trigger recompilation even if its result stays the "
+                        "same. Pass omitted arguments explicitly to avoid this guard."
+                    ),
                 )
                 guarded_pos_defaults_len = True
             default_source = None
@@ -2114,6 +2123,17 @@ class UserMethodVariable(BaseUserFunctionVariable):  # noqa: RVT001
             )
             if reconstructed is not None:
                 return reconstructed
+        if isinstance(self.im_func, FunctionWrapperVariable):
+            # E.g. a classmethod over a torch.compile-wrapped function: binding
+            # it puts the wrapper here, and the inlining below needs has_self,
+            # which FunctionWrapperVariable does not implement. Graph break
+            # instead of failing inside Dynamo.
+            unimplemented(
+                gb_type="Call to a wrapped bound method",
+                context=f"{self.im_func}",
+                explanation="Dynamo does not support calling this wrapped bound method.",
+                hints=[*graph_break_hints.SUPPORTABLE],
+            )
         # method_call calls im_func with im_self prepended. Inline this VT
         # rather than im_func so a nested graph break resumes the bound method;
         # self_args() supplies im_self.
